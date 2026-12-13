@@ -1,0 +1,89 @@
+name: Build Duskdega for PS3
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Check build tools
+        shell: pwsh
+        run: |
+          $cmakeVersion = [version]((cmake --version | Select-Object -First 1) -replace '^cmake version ', '')
+          if ($cmakeVersion -lt [version]'3.25') {
+            throw "CMake 3.25 or newer is required; found $cmakeVersion"
+          }
+          cmake --version
+          ninja --version
+          bash --version
+
+      - name: Download and verify PS3DK v0.28.8
+        shell: pwsh
+        run: |
+          $sdkParent = Join-Path $env:GITHUB_WORKSPACE '.ps3-sdk'
+          $sdkArchive = Join-Path $sdkParent 'ps3-sdk-v0.28.8-windows-x86_64.zip'
+          $checksumFile = "${sdkArchive}.sha256"
+          $sdkUrl = 'https://github.com/FirebirdTA01/PS3DK/releases/download/v0.28.8/ps3-sdk-v0.28.8-windows-x86_64.zip'
+          $checksumUrl = "${sdkUrl}.sha256"
+
+          New-Item -ItemType Directory -Path $sdkParent -Force | Out-Null
+          Invoke-WebRequest -Uri $sdkUrl -OutFile $sdkArchive
+          Invoke-WebRequest -Uri $checksumUrl -OutFile $checksumFile
+
+          $expectedHash = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualHash = (Get-FileHash -LiteralPath $sdkArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw 'PS3DK archive SHA-256 verification failed'
+          }
+
+          Expand-Archive -LiteralPath $sdkArchive -DestinationPath $sdkParent
+          Remove-Item -LiteralPath $sdkArchive, $checksumFile
+
+          $toolchainRoot = Join-Path $sdkParent 'ps3-sdk-v0.28.8-windows-x86_64'
+          $toolchainFile = Join-Path $toolchainRoot 'cmake\ps3-ppu-toolchain.cmake'
+          if (-not (Test-Path -LiteralPath $toolchainFile)) {
+            throw "PS3DK toolchain file not found at $toolchainFile"
+          }
+
+      - name: Fetch and patch pinned sources
+        shell: bash
+        run: bash tools/setup.sh
+
+      - name: Verify Spanish patch was applied
+        shell: bash
+        run: |
+          grep -Fq 'language.setValue(dusk::GameLanguage::Spanish);' dusklight/src/m_Do/m_Do_main.cpp
+
+      - name: Build EBOOT.BIN and Duskdega.pkg
+        shell: cmd
+        run: call tools\build.bat
+
+      - name: Verify build outputs
+        shell: pwsh
+        run: |
+          foreach ($artifact in @('EBOOT.BIN', 'Duskdega.pkg')) {
+            if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) {
+              throw "Expected build output not found: $artifact"
+            }
+            if ((Get-Item -LiteralPath $artifact).Length -eq 0) {
+              throw "Build output is empty: $artifact"
+            }
+            Get-FileHash -LiteralPath $artifact -Algorithm SHA256
+          }
+
+      - name: Upload EBOOT and package
+        uses: actions/upload-artifact@v4
+        with:
+          name: duskdega-ps3-${{ github.sha }}
+          path: |
+            EBOOT.BIN
+            Duskdega.pkg
+          if-no-files-found: error
+          retention-days: 30
