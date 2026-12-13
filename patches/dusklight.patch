@@ -1466,7 +1466,7 @@ index e713e13..3fa6627 100644
  }
  
  static bool IsBackendAvailable(AuroraBackend backend) {
-@@ -545,6 +628,35 @@ static void mods_init(const std::filesystem::path& mods_dir) {
+@@ -545,6 +628,40 @@ static void mods_init(const std::filesystem::path& mods_dir) {
  // =========================================================================
  // PC ENTRY POINT
  // =========================================================================
@@ -1481,6 +1481,11 @@ index e713e13..3fa6627 100644
 +    dusk::getSettings().game.depthOfFieldMode.setValue(dusk::DepthOfFieldMode::Classic);
 +    dusk::IsGameLaunched = true;
 +    dusk::version::init();
++    auto& language = dusk::getSettings().game.language;
++    if (dusk::version::isRegionPal() &&
++        language.getValue() == dusk::GameLanguage::English) {
++        language.setValue(dusk::GameLanguage::Spanish);
++    }
 +    LanguageInit();
 +
 +    mDoMain::sPowerOnTime = DUSK_IF_ELSE(OSGetSystemTime(), OSGetTime());
